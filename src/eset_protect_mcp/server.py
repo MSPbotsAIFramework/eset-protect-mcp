@@ -28,7 +28,7 @@ from eset_protect_mcp.auth import JwtCache
 from eset_protect_mcp.errors import ToolError
 from eset_protect_mcp.logging_utils import new_request_id, request_scope
 from eset_protect_mcp.regions import VALID_REGIONS, Region, parse_region
-from eset_protect_mcp.tools import detections, devices, policies
+from eset_protect_mcp.tools import detections, devices, explicit, policies
 
 HEADER_USERNAME = "X-Eset-Username"
 HEADER_PASSWORD = "X-Eset-Password"
@@ -170,8 +170,8 @@ def build_mcp(check_grant: Callable[[str], bool] | None = None) -> FastMCP:
     devices.register(mcp, get_client)
     detections.register(mcp, get_client)
     policies.register(mcp, get_client)
-    # Spec-generated tools: every one (reads included) is off by default and is only registered
-    # when the server supplies check_grant (explicit-grant gate).
+    # Spec-generated tools: only ordinary reads are registered (SERVED), shipped switched off: they are listed and
+    # run only for requests that carry the explicit-tools header (tools/explicit.py) and need check_grant.
     from eset_protect_mcp.tools import generated
 
     generated.register(mcp, _generated_factory, check_grant=check_grant)
@@ -179,7 +179,7 @@ def build_mcp(check_grant: Callable[[str], bool] | None = None) -> FastMCP:
 
 
 def create_app() -> Starlette:
-    mcp = build_mcp()
+    mcp = build_mcp(check_grant=explicit.opened)
     mcp_asgi_app = mcp.streamable_http_app()
 
     app = Starlette(
