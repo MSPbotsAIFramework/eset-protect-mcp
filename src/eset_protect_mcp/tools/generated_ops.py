@@ -221,7 +221,7 @@ OPS = [{'name': 'eset_application_control_v1_blocked_executables_list_blo_3c067f
  {'name': 'eset_automation_v1_device_tasks_list_tasks',
   'method': 'GET',
   'path': '/automation/v1/device_tasks',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'List tasks. List all device tasks matching criteria.',
   'params': [{'py': 'page_size',
               'wire': 'pageSize',
@@ -258,7 +258,7 @@ OPS = [{'name': 'eset_application_control_v1_blocked_executables_list_blo_3c067f
  {'name': 'eset_automation_v1_device_tasks_get_task',
   'method': 'GET',
   'path': '/automation/v1/device_tasks/{taskUuid}',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'Get task. Get the task entity. For a complete history, call `ListTaskRuns()`.',
   'params': [{'py': 'task_uuid',
               'wire': 'taskUuid',
@@ -290,7 +290,7 @@ OPS = [{'name': 'eset_application_control_v1_blocked_executables_list_blo_3c067f
  {'name': 'eset_automation_v1_device_tasks_list_task_runs',
   'method': 'GET',
   'path': '/automation/v1/device_tasks/{taskUuid}/runs',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'List task runs. List task history - all the runs of the task. For the sake of forensics, the [task run]s are listed '
              'collectively, not as children of their parent task. Information about task runs might easily survive their parent task. > '
              '**Info:** > Modeled based on [Jobs: Executions and results](https://google.aip.dev/152#executions-and-results) with ESET '
@@ -2513,7 +2513,7 @@ OPS = [{'name': 'eset_application_control_v1_blocked_executables_list_blo_3c067f
  {'name': 'eset_policy_management_v2_policies_get_policy',
   'method': 'GET',
   'path': '/policy-management/v2/policies/{policyUuid}',
-  'cls': 'read',
+  'cls': 'restricted_read',
   'summary': 'Get policy. Get policy details.',
   'params': [{'py': 'policy_uuid',
               'wire': 'policyUuid',
