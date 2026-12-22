@@ -11,6 +11,7 @@ requests from different tenants.
 from __future__ import annotations
 
 from contextvars import ContextVar
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from mcp.server.fastmcp import FastMCP
@@ -22,7 +23,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
-from eset_protect_mcp.api_client import EsetConnectClient, get_http_client
+from eset_protect_mcp.api_client import EsetConnectClient, GeneratedClient, get_http_client
 from eset_protect_mcp.auth import JwtCache
 from eset_protect_mcp.errors import ToolError
 from eset_protect_mcp.logging_utils import new_request_id, request_scope
@@ -154,7 +155,12 @@ async def _health(_: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
-def build_mcp() -> FastMCP:
+def _generated_factory() -> GeneratedClient | None:
+    # Credentials are bound per request by the middleware; the JWT is resolved lazily on the first call.
+    return GeneratedClient(get_client) if _credentials_var.get() is not None else None
+
+
+def build_mcp(check_grant: Callable[[str], bool] | None = None) -> FastMCP:
     mcp = FastMCP(
         name="eset-protect-mcp",
         instructions=SERVICE_INSTRUCTIONS,
@@ -164,6 +170,11 @@ def build_mcp() -> FastMCP:
     devices.register(mcp, get_client)
     detections.register(mcp, get_client)
     policies.register(mcp, get_client)
+    # Spec-generated tools: every one (reads included) is off by default and is only registered
+    # when the server supplies check_grant (explicit-grant gate).
+    from eset_protect_mcp.tools import generated
+
+    generated.register(mcp, _generated_factory, check_grant=check_grant)
     return mcp
 
 

@@ -84,7 +84,8 @@ class EsetConnectClient:
         *,
         domain: ApiDomain,
         params: dict[str, Any] | None = None,
-        json_body: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | list[Any] | None = None,
+        retry_5xx: bool = True,
     ) -> httpx.Response:
         """Issue one logical call, retrying 429/5xx with backoff.
 
@@ -135,7 +136,7 @@ class EsetConnectClient:
                     "upstream_error", f"ESET Connect request failed: {method} {path}: {exc}"
                 ) from exc
 
-            retryable_status = response.status_code == 429 or response.status_code >= 500
+            retryable_status = response.status_code == 429 or (retry_5xx and response.status_code >= 500)
             remaining = deadline - time.monotonic()
             if retryable_status and attempt < MAX_ATTEMPTS and remaining > 0:
                 if response.status_code == 429:
@@ -160,3 +161,58 @@ class EsetConnectClient:
                 json_body=json_body,
             )
             return response
+
+
+# Spec-generated tools address a service as "/<service>/<spec path>", e.g. "/device-management/v1/devices".
+_SERVICE_DOMAINS = {d.value: d for d in ApiDomain if d is not ApiDomain.AUTH}
+
+
+class _GeneratedHttpError(Exception):
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class GeneratedClient:
+    """Adapter for spec-generated tools (tools/generated.py): one generic request.
+
+    ``source`` is an EsetConnectClient, or an async callable returning one (per-request credentials).
+    Reads are retried on 429/5xx like the hand-written tools; a write is never retried on a 5xx
+    (so it cannot run twice), only on a 429, which ESET refuses before processing.
+    """
+
+    def __init__(self, source: Any) -> None:
+        self._source = source
+
+    async def request(self, method: str, path: str, *, params=None, json_body=None, headers=None, **_unused: Any) -> Any:
+        parts = path.split("/", 2)
+        domain = _SERVICE_DOMAINS.get(parts[1]) if len(parts) == 3 and parts[0] == "" else None
+        if domain is None:
+            raise _GeneratedHttpError(400, "Invalid path")
+        client = self._source if isinstance(self._source, EsetConnectClient) else await self._source()
+        try:
+            resp = await client.request(
+                method, "/" + parts[2], domain=domain, params=params or None,
+                json_body=json_body, retry_5xx=(method == "GET" and not _unused.get("side_effect")),
+            )
+        except ToolError as exc:
+            st = {"unauthorized": 401, "not_found": 404, "invalid_argument": 400, "rate_limited": 429}.get(exc.code, 0)
+            raise _GeneratedHttpError(st, exc.message) from exc
+        if resp.status_code >= 400:
+            msg = "ESET Connect returned HTTP %d" % resp.status_code
+            try:
+                body = resp.json()
+                if isinstance(body, dict) and isinstance(body.get("message"), str):
+                    msg += ": " + body["message"][:300]
+            except ValueError:
+                pass
+            raise _GeneratedHttpError(resp.status_code, msg)
+        if resp.status_code == 202:  # ESET answers 202 while a long query is still cached server-side
+            return {"status": "pending", "response-id": resp.headers.get("response-id"),
+                    "note": "ESET Connect is still processing this query (HTTP 202); retry the identical call later."}
+        if not resp.content:
+            return None
+        try:
+            return resp.json()
+        except ValueError:
+            return {"raw": resp.text[:600]}
