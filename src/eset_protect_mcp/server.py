@@ -11,6 +11,7 @@ requests from different tenants.
 from __future__ import annotations
 
 from contextvars import ContextVar
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from mcp.server.fastmcp import FastMCP
@@ -22,12 +23,12 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
-from eset_protect_mcp.api_client import EsetConnectClient, get_http_client
+from eset_protect_mcp.api_client import EsetConnectClient, GeneratedClient, get_http_client
 from eset_protect_mcp.auth import JwtCache
 from eset_protect_mcp.errors import ToolError
 from eset_protect_mcp.logging_utils import new_request_id, request_scope
 from eset_protect_mcp.regions import VALID_REGIONS, Region, parse_region
-from eset_protect_mcp.tools import detections, devices, policies
+from eset_protect_mcp.tools import detections, devices, explicit, policies
 
 HEADER_USERNAME = "X-Eset-Username"
 HEADER_PASSWORD = "X-Eset-Password"
@@ -154,7 +155,12 @@ async def _health(_: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
-def build_mcp() -> FastMCP:
+def _generated_factory() -> GeneratedClient | None:
+    # Credentials are bound per request by the middleware; the JWT is resolved lazily on the first call.
+    return GeneratedClient(get_client) if _credentials_var.get() is not None else None
+
+
+def build_mcp(check_grant: Callable[[str], bool] | None = None) -> FastMCP:
     mcp = FastMCP(
         name="eset-protect-mcp",
         instructions=SERVICE_INSTRUCTIONS,
@@ -164,11 +170,16 @@ def build_mcp() -> FastMCP:
     devices.register(mcp, get_client)
     detections.register(mcp, get_client)
     policies.register(mcp, get_client)
+    # Spec-generated tools: only ordinary reads are registered (SERVED), shipped switched off: they are listed and
+    # run only for requests that carry the explicit-tools header (tools/explicit.py) and need check_grant.
+    from eset_protect_mcp.tools import generated
+
+    generated.register(mcp, _generated_factory, check_grant=check_grant)
     return mcp
 
 
 def create_app() -> Starlette:
-    mcp = build_mcp()
+    mcp = build_mcp(check_grant=explicit.opened)
     mcp_asgi_app = mcp.streamable_http_app()
 
     app = Starlette(
