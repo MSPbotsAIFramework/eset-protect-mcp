@@ -35,7 +35,8 @@ _REVERSE = " Sending the same request again changes nothing more; undo by sendin
 
 
 def _SENSITIVE(path: str) -> str:
-    for key, what in (("quarantine", "quarantined files and emails: names, senders, recipients, subjects, hashes"),
+    for key, what in (("quarantined-objects/count", "a count of quarantined objects"),
+                      ("quarantine", "quarantined files and emails: names, senders, recipients, subjects, hashes"),
                       ("user-accounts", "ESET user accounts: names and email addresses"),
                       ("user-management", "protected users: names, email addresses and licence state"),
                       ("role-assignments", "who holds which role and scope"), ("permissions", "the access permissions in the tenant"),
@@ -44,7 +45,7 @@ def _SENSITIVE(path: str) -> str:
                       ("policies", "security policy settings, which can include exclusions and proxy settings"),
                       ("installers", "installer records (download links withheld)"),
                       ("enrollment", "mobile device enrollment links"),
-                      ("devices", "device details: hostnames, IP and MAC addresses, logged-in users, installed software")):
+                      ("devices", "device details: hostnames, IP addresses, operating system, products, components, tags")):
         if key in path:
             return "Returns " + what + "."
     return "Returns personal, account or security details."

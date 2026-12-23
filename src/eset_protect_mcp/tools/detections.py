@@ -15,6 +15,7 @@ unwraps a `{"detection": {...}}` envelope.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Awaitable, Callable
 
 from mcp.server.fastmcp import FastMCP
@@ -102,7 +103,7 @@ async def _resolve_detection(
     )
     if response.status_code == 404:
         raise map_status_code(404, f"Detection {detection_uuid} not found")
-    if response.status_code == 409 and "resolved" in (vendor_reason(response) or "resolved").lower():
+    if response.status_code == 409 and (not vendor_reason(response) or re.search(r"\bresolved\b", vendor_reason(response).lower().replace("unresolved", ""))):
         # ESET's documented error codes for this endpoint don't list 409, but
         # re-resolving an already-resolved detection is not a failure from
         # the agent's point of view if it ever occurs -- echo the current
