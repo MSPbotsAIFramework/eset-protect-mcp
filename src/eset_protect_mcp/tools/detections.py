@@ -21,7 +21,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from eset_protect_mcp.api_client import EsetConnectClient
-from eset_protect_mcp.errors import check_change, map_status_code, run_tool_safely
+from eset_protect_mcp.errors import check_change, safe_segment, vendor_reason, map_status_code, run_tool_safely
 from eset_protect_mcp.pagination import build_page, clamp_limit, extract_list, has_more_page, serialize, trim_item
 from eset_protect_mcp.regions import ApiDomain
 
@@ -91,6 +91,7 @@ async def _get_detection(client_factory: ClientFactory, detection_uuid: str) -> 
 async def _resolve_detection(
     client_factory: ClientFactory, detection_uuid: str, note: str | None
 ) -> str:
+    safe_segment(detection_uuid, "detection_uuid")
     client = await client_factory()
     body: dict[str, Any] = {"note": note} if note else {}
     response = await client.request(
@@ -101,7 +102,7 @@ async def _resolve_detection(
     )
     if response.status_code == 404:
         raise map_status_code(404, f"Detection {detection_uuid} not found")
-    if response.status_code == 409:
+    if response.status_code == 409 and "resolved" in (vendor_reason(response) or "resolved").lower():
         # ESET's documented error codes for this endpoint don't list 409, but
         # re-resolving an already-resolved detection is not a failure from
         # the agent's point of view if it ever occurs -- echo the current

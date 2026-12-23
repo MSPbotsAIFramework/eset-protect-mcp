@@ -130,6 +130,7 @@ def _norm(v: str) -> str:
 _RELEASED: contextvars.ContextVar[frozenset] = contextvars.ContextVar("released_kinds", default=frozenset())
 _FULL: contextvars.ContextVar[bool] = contextvars.ContextVar("full_strings", default=False)
 _SECRET_TRAITS: contextvars.ContextVar[frozenset] = contextvars.ContextVar("secret_traits", default=frozenset())
+_PAGE_TOKEN = re.compile(r"^(next|prev|previous)?_?page_?token$", re.IGNORECASE)  # a cursor, not a credential
 _PAGE_META = re.compile(r"page|offset|cursor|next|prev|first|last|total|count|size|limit", re.IGNORECASE)
 
 
@@ -272,7 +273,7 @@ def slim(o: Any, depth: int = 0, refs: frozenset = frozenset(), traits: bool = F
         for k, v in o.items():
             key = str(k).lower()
             if strict and (key in DROP_FIELDS or DROP_PATTERN.search(key) or (hide and key.replace("-", "_") in _PAIR_VALUES)
-                           or _secret_name(str(k), not traits) or (traits and _trait_key(k) in _SECRET_TRAITS.get())):
+                           or (_secret_name(str(k), not traits) and not _PAGE_TOKEN.match(str(k))) or (traits and _trait_key(k) in _SECRET_TRAITS.get())):
                 continue
             if masked and key == MASKED[1]:
                 continue

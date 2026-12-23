@@ -11,7 +11,8 @@ UNTESTED = True
 PAGING_PARAMS = (("page_size", "page_token"),)
 
 # Never returned by any tool except the secret tools below.
-DROP_FIELDS = ("deviceToken", "device_token", "password", "client_secret", "access_token", "refresh_token")
+DROP_FIELDS = ("deviceToken", "device_token", "password", "client_secret", "access_token", "refresh_token",
+               "downloadUrl", "enrollmentLinks", "enrollmentLink")
 
 # A read sent as POST is safe to repeat like a GET.
 READ_POST_KWARGS = {"read_only": True}
@@ -33,14 +34,34 @@ _UNDO = " It cannot be undone from here."
 _REVERSE = " Sending the same request again changes nothing more; undo by sending the opposite change."
 
 
+def _SENSITIVE(path: str) -> str:
+    for key, what in (("quarantine", "quarantined files and emails: names, senders, recipients, subjects, hashes"),
+                      ("user-accounts", "ESET user accounts: names and email addresses"),
+                      ("user-management", "protected users: names, email addresses and licence state"),
+                      ("role-assignments", "who holds which role and scope"), ("permissions", "the access permissions in the tenant"),
+                      ("indicators", "incident indicators: file paths, process command lines, network and user details"),
+                      ("device_tasks", "device task definitions, targets and run results"),
+                      ("policies", "security policy settings, which can include exclusions and proxy settings"),
+                      ("installers", "installer records (download links withheld)"),
+                      ("enrollment", "mobile device enrollment links"),
+                      ("devices", "device details: hostnames, IP and MAC addresses, logged-in users, installed software")):
+        if key in path:
+            return "Returns " + what + "."
+    return "Returns personal, account or security details."
+
+
 def _effect(op) -> str | None:
     m, p, s = op["method"], op["path"], op["summary"].split(". ")[0].lower()
     if op["cls"] not in ("write", "high_risk"):
+        if op["cls"] == "restricted_read" and op["name"] not in SECRET_TOOLS:
+            return _SENSITIVE(p)
         if op["name"] in SECRET_TOOLS:
             return "The content is shown only in this answer and is not logged or kept by this server."
         return None
+    if "unblock" in p:
+        return "Lifts the block so the executable can run again. Block it again to undo."
     if "quarantine" in p:
-        if "restore" in p:
+        if "restore" in p.lower():
             return "Restores quarantined files to their original location; they may be malicious." + _UNDO
         return "Permanently deletes quarantined files in ESET." + _UNDO
     if "gpo-sccm" in p:
@@ -60,7 +81,7 @@ def _effect(op) -> str | None:
         return "Marks detections as resolved." + _UNDO
     if m == "POST" and re.search(r"(/groups|/edr-rules|/edr-rule-exclusions|/roles|/policies|/policy-assignments|/comments|/installers)$", p):
         return "Creates a new record; every call creates another one. Delete it to undo."
-    return "Changes the record in ESET." + _REVERSE
+    return f"Changes the record in ESET ({op['summary'].split('. ')[0].rstrip('.')})." + _REVERSE
 
 
 EFFECTS = {op["name"]: e for op in OPS if (e := _effect(op))}

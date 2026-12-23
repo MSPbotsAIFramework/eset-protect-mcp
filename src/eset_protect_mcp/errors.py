@@ -142,3 +142,11 @@ def check_change(response: Any, failure: str) -> Any:
         return response.json()
     except ValueError:
         raise ToolError("upstream_error", UNKNOWN_OUTCOME, False) from None
+
+
+def safe_segment(value: str, name: str) -> str:
+    """A value placed in a URL path must be one plain segment (no slash, dots, encoding tricks)."""
+
+    if not value or value in (".", "..") or any(c in value for c in "/\\?#%") or value != value.strip():
+        raise ToolError("invalid_argument", f"Invalid value for {name}", False)
+    return value

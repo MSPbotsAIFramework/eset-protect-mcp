@@ -273,3 +273,28 @@ async def test_client_timeout_on_change_is_unknown(monkeypatch):
     with _pytest.raises(_ToolError) as e:
         await c.request("GET", "/v2/policies", domain=ApiDomain.POLICY_MANAGEMENT)
     assert e.value.retryable is True
+
+
+def test_trim_item_strips_nested_secrets():
+    from eset_protect_mcp.pagination import trim_item
+    out = trim_item({"a": {"deviceToken": "x", "k": 1}, "downloadUrl": "u", "name": "n"})
+    assert out == {"a": {"k": 1}, "name": "n"}
+
+
+@_pytest.mark.asyncio
+async def test_hand_written_changes_refuse_path_tricks():
+    from eset_protect_mcp.tools.policies import _unassign_policy
+    from eset_protect_mcp.tools.detections import _resolve_detection
+
+    async def factory():
+        raise AssertionError("must not be reached")
+
+    for fn, arg in ((_unassign_policy, "../policies/x"), (_resolve_detection, "a/b")):
+        out = await run_tool_safely_for_test(fn, factory, arg)
+        assert "invalid_argument" in out
+
+
+async def run_tool_safely_for_test(fn, factory, arg):
+    from eset_protect_mcp.errors import run_tool_safely
+    coro = fn(factory, arg) if fn.__name__ == "_unassign_policy" else fn(factory, arg, None)
+    return await run_tool_safely("t", coro)

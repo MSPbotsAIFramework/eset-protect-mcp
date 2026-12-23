@@ -205,7 +205,13 @@ class GeneratedClient:
         domain = _SERVICE_DOMAINS.get(parts[1]) if len(parts) == 3 and parts[0] == "" else None
         if domain is None:
             raise _GeneratedHttpError(400, "Invalid path")
-        client = self._source if isinstance(self._source, EsetConnectClient) else await self._source()
+        try:
+            client = self._source if isinstance(self._source, EsetConnectClient) else await self._source()
+        except ToolError as exc:  # sign-in failed: nothing was sent
+            st = {"unauthorized": 401, "invalid_argument": 400, "rate_limited": 429}.get(exc.code, 0)
+            err = _GeneratedHttpError(st, exc.message)
+            err.refused = True  # the call never left this server
+            raise err from exc
         try:
             resp = await client.request(
                 method, "/" + parts[2], domain=domain, params=params or None,

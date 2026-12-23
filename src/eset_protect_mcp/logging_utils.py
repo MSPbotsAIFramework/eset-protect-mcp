@@ -51,18 +51,12 @@ def tool_scope(tool_name: str) -> Iterator[None]:
 
 
 def _summarize_args(params: dict[str, Any] | None, json_body: dict[str, Any] | None) -> str:
-    """A short, non-sensitive rendering of a call's own arguments.
+    """Names of the call's arguments only; values (which may be secrets or personal data) are never logged."""
 
-    ``params``/``json_body`` never carry credentials -- those only ever live
-    in the ``Authorization`` header built separately (api_client.py) -- so
-    it is safe to render them as-is; still bounded in length as a precaution
-    against an unexpectedly large payload ending up in a log line.
-    """
-
-    merged: dict[str, Any] = {**(params or {}), **(json_body or {})}
-    if not merged:
-        return "-"
-    return str(merged)[:200]
+    keys = sorted({*(params or {}), *(json_body if isinstance(json_body, dict) else {})})
+    if json_body is not None and not isinstance(json_body, dict):
+        keys.append("<body>")
+    return ",".join(map(str, keys))[:200] or "-"
 
 
 def log_api_call(

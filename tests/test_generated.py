@@ -399,3 +399,35 @@ async def test_descriptions_state_effects_and_untested():
     for op in OPS:
         d = (await _get_tool(_app(), op["name"])).description
         assert "[not yet tested with a live account]" in d
+
+
+def test_page_token_kept_and_download_links_withheld():
+    out = json.loads(G.render({"installers": [{"name": "a", "downloadUrl": "https://x?t=1", "deviceToken": "T"}], "nextPageToken": "NEXT"},
+                              frozenset({"page_size", "page_token"})))
+    assert out["nextPageToken"] == "NEXT" and "downloadUrl" not in out["installers"][0] and "deviceToken" not in out["installers"][0]
+
+
+def test_effects_for_restore_unblock_and_restricted_reads():
+    restore = next(o for o in OPS if o["path"].endswith(":restore") and "quarantine" in o["path"])
+    assert "Restores" in G.EFFECTS[restore["name"]]
+    unblock = next(o for o in OPS if o["method"] == "DELETE" and o["path"].endswith(":unblock"))
+    assert "Lifts the block" in G.EFFECTS[unblock["name"]]
+    for o in OPS:
+        if o["cls"] == "restricted_read" and o["name"] not in G.SECRET_TOOLS:
+            assert G.EFFECTS[o["name"]].startswith("Returns")
+
+
+@pytest.mark.asyncio
+async def test_sign_in_failure_is_reported_as_such_and_log_has_no_values(caplog):
+    from eset_protect_mcp.errors import ToolError
+
+    async def src():
+        raise ToolError("unauthorized", "ESET Connect rejected the API user credentials")
+
+    app = FastMCP("t2")
+    G.register(app, lambda: GeneratedClient(src), check_grant=lambda n: True)
+    op = next(o for o in _write_ops() if o["method"] == "POST" and not any(p["req"] for p in o["params"]))
+    out = json.loads(_text(await app.call_tool(op["name"], _args(op))))
+    assert "rejected the API user credentials" in out["error"]["message"] and out["error"]["retryable"] is False
+    from eset_protect_mcp.logging_utils import _summarize_args
+    assert "SEKRET" not in _summarize_args({"q": "SEKRET"}, {"pw": "SEKRET"})
