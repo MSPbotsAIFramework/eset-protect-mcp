@@ -21,7 +21,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from eset_protect_mcp.api_client import EsetConnectClient
-from eset_protect_mcp.errors import map_status_code, run_tool_safely
+from eset_protect_mcp.errors import check_change, map_status_code, run_tool_safely
 from eset_protect_mcp.pagination import build_page, clamp_limit, extract_list, has_more_page, serialize, trim_item
 from eset_protect_mcp.regions import ApiDomain
 
@@ -109,8 +109,7 @@ async def _resolve_detection(
         return serialize(
             {"detectionUuid": detection_uuid, "status": "already_resolved"}
         )
-    if response.status_code >= 400:
-        raise map_status_code(response.status_code, "Failed to resolve detection")
+    check_change(response, "Failed to resolve detection")
     return serialize({"detectionUuid": detection_uuid, "status": "resolved"})
 
 

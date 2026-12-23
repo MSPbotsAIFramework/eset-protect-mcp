@@ -54,7 +54,7 @@ def test_listed_only_with_the_header(rpc):
     before = tools(rpc("tools/list"))
     after = tools(rpc("tools/list", headers=OPEN))
     new = set(after) - set(before)
-    assert new == set(_ops("read")) and new
+    assert new == {op["name"] for op in OPS} and new
     assert all(after[n]["_meta"][explicit.MARK] is True for n in new)
     assert {n: after[n] for n in before} == before  # the tools in use are listed exactly as before
     assert set(tools(rpc("tools/list"))) == set(before)
@@ -76,10 +76,12 @@ def test_a_generated_tool_runs_with_the_header(rpc):
 
 
 @pytest.mark.parametrize("cls", ["write", "high_risk", "restricted_read"])
-def test_the_header_does_not_open_writes_or_secrets(rpc, cls):
+def test_every_class_is_refused_without_the_header_and_listed_with_it(rpc, cls):
     listed = tools(rpc("tools/list", headers=OPEN))
+    plain = tools(rpc("tools/list"))
     names = _ops(cls)
-    assert names and not set(names) & set(listed)
+    assert names and set(names) <= set(listed) and not set(names) & set(plain)
     for name in names:
-        assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
+        refused = rpc("tools/call", {"name": name, "arguments": {}})
+        assert refused["isError"] and "Unknown tool" in refused["content"][0]["text"]
     assert not rpc.sent

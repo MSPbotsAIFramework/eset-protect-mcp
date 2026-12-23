@@ -79,5 +79,23 @@ async def test_server_registers_generated_tools_only_with_grant_gate():
     gated = {t.name for t in await build_mcp(check_grant=lambda n: False).list_tools()}
     names = {o["name"] for o in OPS}
     assert len(names) == 126 and not (names & plain)
-    served = {o["name"] for o in OPS if o["cls"] == "read"}  # only ordinary reads are registered (SERVED)
-    assert served <= gated and plain <= gated and not ((names - served) & gated)
+    assert names <= gated and not (names & plain)  # every class is registered, none without the grant
+
+
+async def test_change_redirect_empty_and_non_json_are_errors(monkeypatch):
+    for resp in (httpx.Response(302, headers={"location": "https://x/"}), httpx.Response(200, content=b""),
+                 httpx.Response(200, content=b"<html/>")):
+        async def send(self, request, **kw):
+            return httpx.Response(resp.status_code, content=resp.content, headers=resp.headers, request=request)
+
+        monkeypatch.setattr(httpx.AsyncClient, "send", send)
+        with pytest.raises(_GeneratedHttpError):
+            await _client().request("POST", "/policy-management/v2/policies", json_body={"k": "v"})
+
+
+async def test_read_post_is_retried_on_5xx(monkeypatch):
+    calls = []
+    _patch(monkeypatch, 500, calls)
+    with pytest.raises(_GeneratedHttpError):
+        await _client().request("POST", "/device-management/v1/devices:batchGet", read_only=True)
+    assert len(calls) == 3

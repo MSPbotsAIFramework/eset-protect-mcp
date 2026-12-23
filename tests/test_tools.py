@@ -208,3 +208,68 @@ async def test_rate_limited_exhausted_maps_to_error_envelope(set_credentials, mo
 
     assert data["error"]["code"] == "rate_limited"
     assert data["error"]["retryable"] is True
+
+
+# --- hand-written change tools: outcome wording ---
+import httpx as _httpx
+import json as _json
+import pytest as _pytest
+
+from eset_protect_mcp.errors import ToolError as _ToolError, check_change as _check_change
+
+
+@_pytest.mark.parametrize("status,kw", [(500, {"json": {}}), (502, {"content": b""}), (302, {"headers": {"location": "x"}}),
+                                        (408, {"json": {}}), (200, {"content": b""}), (200, {"content": b"<html/>"})])
+def test_check_change_unknown_outcome_never_retryable(status, kw):
+    with _pytest.raises(_ToolError) as e:
+        _check_change(_httpx.Response(status, **kw), "Failed")
+    assert e.value.retryable is False and "may already have been carried out" in e.value.message
+
+
+def test_check_change_429_and_4xx():
+    with _pytest.raises(_ToolError) as e:
+        _check_change(_httpx.Response(429, json={}), "Failed")
+    assert e.value.retryable is True and "Nothing was changed" in e.value.message
+    with _pytest.raises(_ToolError) as e:
+        _check_change(_httpx.Response(400, json={"message": "bad uuid"}), "Failed")
+    assert e.value.retryable is False and "bad uuid" in e.value.message
+    assert _check_change(_httpx.Response(204), "Failed") is None
+    assert _check_change(_httpx.Response(200, json={"a": 1}), "Failed") == {"a": 1}
+
+
+@_pytest.mark.asyncio
+async def test_client_does_not_retry_change_on_5xx_or_follow_redirect(monkeypatch):
+    from eset_protect_mcp.api_client import EsetConnectClient
+    from eset_protect_mcp.regions import ApiDomain, Region
+
+    calls = []
+
+    async def send(self, request, **kw):
+        calls.append(request)
+        return _httpx.Response(503, json={}, request=request)
+
+    monkeypatch.setattr(_httpx.AsyncClient, "send", send)
+    c = EsetConnectClient(region=Region.EU, token="t")
+    r = await c.request("POST", "/v2/policy-assignments", domain=ApiDomain.POLICY_MANAGEMENT, json_body={})
+    assert r.status_code == 503 and len(calls) == 1
+    calls.clear()
+    await c.request("GET", "/v2/policies", domain=ApiDomain.POLICY_MANAGEMENT)
+    assert len(calls) == 3
+
+
+@_pytest.mark.asyncio
+async def test_client_timeout_on_change_is_unknown(monkeypatch):
+    from eset_protect_mcp.api_client import EsetConnectClient
+    from eset_protect_mcp.regions import ApiDomain, Region
+
+    async def send(self, request, **kw):
+        raise _httpx.ReadTimeout("t", request=request)
+
+    monkeypatch.setattr(_httpx.AsyncClient, "send", send)
+    c = EsetConnectClient(region=Region.EU, token="t")
+    with _pytest.raises(_ToolError) as e:
+        await c.request("DELETE", "/v2/policy-assignments/x", domain=ApiDomain.POLICY_MANAGEMENT)
+    assert e.value.retryable is False and "may already have been carried out" in e.value.message
+    with _pytest.raises(_ToolError) as e:
+        await c.request("GET", "/v2/policies", domain=ApiDomain.POLICY_MANAGEMENT)
+    assert e.value.retryable is True

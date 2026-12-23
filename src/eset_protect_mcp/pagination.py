@@ -59,11 +59,14 @@ def clamp_limit(limit: int | None) -> int:
     return min(limit, HARD_CAP_LIMIT)
 
 
+_SECRET_KEYS = ("devicetoken", "password", "secret")
+
+
 def trim_item(item: dict[str, Any]) -> dict[str, Any]:
     return {
         key: value
         for key, value in item.items()
-        if not any(marker in key.lower() for marker in _AUDIT_LIKE_SUBSTRINGS)
+        if not any(marker in key.lower() for marker in _AUDIT_LIKE_SUBSTRINGS + _SECRET_KEYS)
     }
 
 

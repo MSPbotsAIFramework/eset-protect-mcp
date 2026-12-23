@@ -119,8 +119,6 @@ def _args(op):
     a = {p["py"]: _val(p) for p in op["params"]}
     if op["body"]:
         a["body"] = _body(op)
-    if op["cls"] in ("write", "high_risk"):
-        a["confirm"] = True
     return a
 
 
@@ -226,11 +224,6 @@ async def test_gating_and_meta(name):
     with respx.mock(assert_all_called=False) as mock:
         route = mock.route().mock(return_value=httpx.Response(200, json={}))
         assert "unauthorized" in _text(await app.call_tool(name, _args(op)))
-        app2 = _app(grant=lambda n: n == name)
-        if op["cls"] in ("write", "high_risk"):
-            a = _args(op)
-            a["confirm"] = False
-            assert "invalid_argument" in _text(await app2.call_tool(name, a))
         # grant for a different tool must not unlock this one
         app3 = _app(grant=lambda n: n != name)
         assert "unauthorized" in _text(await app3.call_tool(name, _args(op)))
@@ -248,7 +241,14 @@ async def test_error_envelope(name):
                 return_value=httpx.Response(status, json={"message": "boom"}))
             data = json.loads(_text(await app.call_tool(name, _args(op))))
         assert data["error"]["code"] == code and data["error"]["http_status"] == status
-        assert data["error"]["retryable"] is (status != 404 and (op["method"] == "GET" or False) and op["cls"] not in ("write", "high_risk"))
+        write = op["cls"] in ("write", "high_risk")
+        assert data["error"]["retryable"] is ((status == 429) if write else (status != 404))
+        if write and status == 500:
+            assert "may already have been carried out" in data["error"]["message"]
+        if write and status == 429:
+            assert "Nothing was changed" in data["error"]["message"]
+        if write and status == 404:
+            assert "boom" in data["error"]["message"]
 
 
 @pytest.mark.asyncio
@@ -264,7 +264,7 @@ async def test_network_error_returns_envelope(monkeypatch, exc_cls):
     seen = set()
     for op in OPS:
         write = op["cls"] in ("write", "high_risk")
-        if write in seen or (write is False and op["method"] != "GET" and not False):
+        if write in seen or (write is False and op["method"] != "GET"):
             continue
         seen.add(write)
         data = json.loads(_text(await app.call_tool(op["name"], _args(op))))
@@ -312,3 +312,90 @@ async def test_default_registration_hides_gated_tools():
     G.register(app, FACTORY)  # no grant gate -> nothing generated is visible (reads included)
     names = set(await _names(app))
     assert names == set()
+
+
+def test_no_confirm_parameter_anywhere():
+    for op in OPS:
+        assert "confirm" not in {p["py"] for p in op["params"]}
+
+
+def _write_ops():
+    return [o for o in OPS if o["cls"] in ("write", "high_risk")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["redirect", "empty", "html", "timeout_status"])
+async def test_change_with_unclear_outcome_is_unknown(kind):
+    op = next(o for o in _write_ops() if o["method"] == "POST")
+    resp = {"redirect": httpx.Response(302, headers={"location": "https://x/"}),
+            "empty": httpx.Response(200, content=b""),
+            "html": httpx.Response(200, content=b"<html>ok</html>"),
+            "timeout_status": httpx.Response(408, json={"message": "t"})}[kind]
+    with respx.mock() as mock:
+        route = mock.route(method=op["method"], path=_expected_path(op)).mock(return_value=resp)
+        data = json.loads(_text(await _app().call_tool(op["name"], _args(op))))
+    assert data["error"]["retryable"] is False and "may already have been carried out" in data["error"]["message"]
+    assert route.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_change_204_is_success_and_202_is_accepted():
+    op = next(o for o in _write_ops() if o["method"] == "DELETE")
+    with respx.mock() as mock:
+        mock.route(method="DELETE", path=_expected_path(op)).mock(return_value=httpx.Response(204))
+        assert json.loads(_text(await _app().call_tool(op["name"], _args(op)))) == {"ok": True}
+    with respx.mock() as mock:
+        mock.route(method="DELETE", path=_expected_path(op)).mock(return_value=httpx.Response(202, headers={"response-id": "r1"}))
+        out = json.loads(_text(await _app().call_tool(op["name"], _args(op))))
+    assert out["accepted"] is True and "retry" not in json.dumps(out)
+
+
+def test_secret_tools_say_so_first_and_are_few():
+    assert len(G.SECRET_TOOLS) == 4
+    for name in G.SECRET_TOOLS:
+        assert BY[name]["cls"] in ("restricted_read", "write", "high_risk")
+
+
+@pytest.mark.asyncio
+async def test_secret_tool_description_and_plain_tools_withhold():
+    for name in G.SECRET_TOOLS:
+        tool = await _get_tool(_app(), name)
+        assert tool.description.startswith("Returns a password / secret in plain text.")
+    ordinary = next(o for o in OPS if o["cls"] == "read" and o["method"] == "GET" and not any(p["req"] for p in o["params"]))
+    body = {"devices": [{"name": "pc", "deviceToken": "TOK123", "password": "pw"}], "downloadUrl": "https://dl/x"}
+    with respx.mock() as mock:
+        mock.route(method="GET", path=_expected_path(ordinary)).mock(return_value=httpx.Response(200, json=body))
+        out = _text(await _app().call_tool(ordinary["name"], _args(ordinary)))
+    assert "TOK123" not in out and "pw" not in json.loads(out)["devices"][0].values() and "pc" in out
+
+
+@pytest.mark.asyncio
+async def test_secret_tool_returns_its_own_answer():
+    name = next(n for n in G.SECRET_TOOLS if "installers_get" in n)
+    op = BY[name]
+    body = {"installer": {"downloadUrl": "https://dl.example/abc?token=SECRETVALUE"}}
+    with respx.mock() as mock:
+        mock.route(method="GET", path=_expected_path(op)).mock(return_value=httpx.Response(200, json=body))
+        out = _text(await _app().call_tool(name, _args(op)))
+    assert "SECRETVALUE" in out
+
+
+@pytest.mark.asyncio
+async def test_truncated_list_says_how_to_continue():
+    op = next(o for o in OPS if o["cls"] == "read" and o["method"] == "GET" and {"page_size", "page_token"} <= {p["py"] for p in o["params"]})
+    body = {"items": [{"id": i} for i in range(80)], "nextPageToken": "n"}
+    with respx.mock() as mock:
+        mock.route(method="GET", path=_expected_path(op)).mock(return_value=httpx.Response(200, json=body))
+        out = _text(await _app().call_tool(op["name"], _args(op)))
+    assert "page_size" in out and "page_token" in out
+
+
+@pytest.mark.asyncio
+async def test_descriptions_state_effects_and_untested():
+    for op in _write_ops():
+        d = (await _get_tool(_app(), op["name"])).description
+        assert "[not yet tested with a live account]" in d
+        assert any(w in d for w in ("undone", "undo", "Creates", "Generates a file")), op["name"]
+    for op in OPS:
+        d = (await _get_tool(_app(), op["name"])).description
+        assert "[not yet tested with a live account]" in d
