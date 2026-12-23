@@ -59,11 +59,24 @@ def clamp_limit(limit: int | None) -> int:
     return min(limit, HARD_CAP_LIMIT)
 
 
+_SECRET_KEYS = ("devicetoken", "password", "secret", "accesstoken", "refreshtoken", "downloadurl", "enrollmentlink")
+
+
+def _strip_secrets(v: Any) -> Any:
+    if isinstance(v, list):
+        return [_strip_secrets(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _strip_secrets(x) for k, x in v.items()
+                if not any(m in k.lower().replace("_", "") for m in _SECRET_KEYS)}
+    return v
+
+
 def trim_item(item: dict[str, Any]) -> dict[str, Any]:
     return {
-        key: value
+        key: _strip_secrets(value)
         for key, value in item.items()
         if not any(marker in key.lower() for marker in _AUDIT_LIKE_SUBSTRINGS)
+        and not any(m in key.lower().replace("_", "") for m in _SECRET_KEYS)
     }
 
 

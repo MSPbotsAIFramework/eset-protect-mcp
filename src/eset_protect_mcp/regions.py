@@ -38,6 +38,20 @@ class ApiDomain(str, Enum):
     DEVICE_MANAGEMENT = "device-management"
     INCIDENT_MANAGEMENT = "incident-management"
     POLICY_MANAGEMENT = "policy-management"
+    # Other ESET Connect services (spec-generated tools); same ``{region}.{service}.eset.systems`` host pattern.
+    APPLICATION_CONTROL = "application-control"
+    APPLICATION_MANAGEMENT = "application-management"
+    ASSET_MANAGEMENT = "asset-management"
+    AUTOMATION = "automation"
+    IAM = "iam"
+    INSTALLER_MANAGEMENT = "installer-management"
+    MOBILE_DEVICE_MANAGEMENT = "mobile-device-management"
+    NETWORK_ACCESS_PROTECTION = "network-access-protection"
+    PATCH_MANAGEMENT = "patch-management"
+    QUARANTINE_MANAGEMENT = "quarantine-management"
+    USER_MANAGEMENT = "user-management"
+    VULNERABILITY_MANAGEMENT = "vulnerability-management"
+    WEB_ACCESS_PROTECTION = "web-access-protection"
 
 
 def domain_host(region: Region, domain: ApiDomain) -> str:

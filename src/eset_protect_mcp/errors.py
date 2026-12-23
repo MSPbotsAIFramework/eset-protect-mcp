@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Awaitable, Literal
+from typing import Any, Awaitable, Literal
 
 from eset_protect_mcp.logging_utils import log_unexpected_error, tool_scope
 
@@ -103,3 +103,50 @@ def map_status_code(status_code: int, message: str) -> ToolError:
         return ToolError("upstream_error", message)
     # Any other unexpected status is still an upstream problem, not ours.
     return ToolError("upstream_error", message)
+
+
+def vendor_reason(response: Any) -> str:
+    """The message ESET sent with an error, if any (short)."""
+
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    msg = body.get("message") if isinstance(body, dict) else None
+    return msg[:300] if isinstance(msg, str) else ""
+
+
+def check_change(response: Any, failure: str) -> Any:
+    """Judge the answer to a change request that was sent exactly once.
+
+    Returns the parsed JSON body (``None`` for a real 204). Raises ToolError:
+    429 -> not carried out, retryable; other 4xx -> refused, with ESET's reason;
+    anything else (3xx, 408, 5xx, empty or non-JSON body) -> outcome unknown, never retryable.
+    """
+
+    from eset_protect_mcp.api_client import NOT_RUN, UNKNOWN_OUTCOME
+
+    status = response.status_code
+    if status == 429:
+        raise ToolError("rate_limited", NOT_RUN, True)
+    if 400 <= status < 500 and status != 408:
+        reason = vendor_reason(response)
+        err = map_status_code(status, f"{failure}: {reason}" if reason else failure)
+        err.retryable = False
+        raise err
+    if status == 204:
+        return None
+    if not 200 <= status < 300 or not response.content:
+        raise ToolError("upstream_error", UNKNOWN_OUTCOME, False)
+    try:
+        return response.json()
+    except ValueError:
+        raise ToolError("upstream_error", UNKNOWN_OUTCOME, False) from None
+
+
+def safe_segment(value: str, name: str) -> str:
+    """A value placed in a URL path must be one plain segment (no slash, dots, encoding tricks)."""
+
+    if not value or value in (".", "..") or any(c in value for c in "/\\?#%") or value != value.strip():
+        raise ToolError("invalid_argument", f"Invalid value for {name}", False)
+    return value

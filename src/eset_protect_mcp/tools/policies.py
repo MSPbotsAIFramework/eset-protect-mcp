@@ -20,7 +20,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from eset_protect_mcp.api_client import EsetConnectClient
-from eset_protect_mcp.errors import ToolError, map_status_code, run_tool_safely
+from eset_protect_mcp.errors import ToolError, check_change, safe_segment, map_status_code, run_tool_safely
 from eset_protect_mcp.pagination import build_page, clamp_limit, extract_list, has_more_page, serialize, trim_item
 from eset_protect_mcp.regions import ApiDomain
 
@@ -97,22 +97,20 @@ async def _assign_policy(
     response = await client.request(
         "POST", "/v2/policy-assignments", domain=_DOMAIN, json_body=body
     )
-    if response.status_code >= 400:
-        raise map_status_code(response.status_code, "Failed to assign policy")
-    payload = response.json() if response.content else {}
+    payload = check_change(response, "Failed to assign policy")
     assignment = payload.get("assignment", payload) if isinstance(payload, dict) else payload
-    return serialize(trim_item(assignment)) if assignment else serialize({"status": "assigned"})
+    return serialize(trim_item(assignment)) if isinstance(assignment, dict) and assignment else serialize({"status": "assigned"})
 
 
 async def _unassign_policy(client_factory: ClientFactory, assignment_uuid: str) -> str:
+    safe_segment(assignment_uuid, "assignment_uuid")
     client = await client_factory()
     response = await client.request(
         "DELETE", f"/v2/policy-assignments/{assignment_uuid}", domain=_DOMAIN
     )
     if response.status_code == 404:
         raise map_status_code(404, f"Policy assignment {assignment_uuid} not found")
-    if response.status_code >= 400:
-        raise map_status_code(response.status_code, "Failed to unassign policy")
+    check_change(response, "Failed to unassign policy")
     return serialize({"assignmentUuid": assignment_uuid, "status": "unassigned"})
 
 
